@@ -21,9 +21,9 @@ input,button{box-sizing:border-box;font:inherit;color:#fff;background:#1f1f23;bo
 section{scroll-margin-top:80px}
 h2{margin:18px 4vw 4px;font-size:22px}
 .row{display:flex;gap:10px;overflow-x:auto;padding:8px 4vw;min-height:80px;scroll-padding:0 4vw;scrollbar-width:none}
-.row button{position:relative;flex:0 0 160px;height:240px;padding:0;overflow:hidden;scroll-margin-top:130px;transition:transform .15s}
+.row button{position:relative;flex:0 0 160px;height:240px;padding:0;overflow:hidden;scroll-margin-top:130px}
 .row.wide button{flex-basis:220px;height:124px}
-.row button:focus{transform:scale(1.07);border-color:#d6202a}
+.row button:focus{border-color:#d6202a}
 .row img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;background:#000}
 .row.wide img{object-fit:contain;padding:8px 8px 34px;box-sizing:border-box}
 .row span{position:absolute;left:0;right:0;bottom:0;padding:8px;background:rgba(0,0,0,.75);font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -31,12 +31,13 @@ h2{margin:18px 4vw 4px;font-size:22px}
 #player.open{display:flex}
 #bar{display:flex;align-items:center;gap:14px;padding:8px 16px}
 video{flex:1;min-height:0;width:100%}
-.row button:hover{transform:scale(1.07);border-color:#d6202a}
+.row button:hover{border-color:#d6202a}
 #tabs button:hover,#close:hover,#login button:hover{border-color:#fff}
 section{position:relative}
 section .arrow{position:absolute;top:50%;z-index:1;width:3.6vw;min-width:44px;height:90px;padding:0;font-size:36px;background:rgba(0,0,0,.85)}
 .arrow.left{left:0}.arrow.right{right:0}
 .arrow:hover{background:#d6202a}
+section{content-visibility:auto;contain-intrinsic-size:auto 300px}
 </style>
 </head>
 <body>
@@ -84,6 +85,7 @@ function card(name, pic, pick) {
   if (pic) {
     var img = document.createElement('img');
     img.loading = 'lazy';
+    img.decoding = 'async';
     img.alt = '';
     img.onerror = function () { this.remove(); };
     img.src = pic;
@@ -110,19 +112,19 @@ function makeRow(title, wide) {
     b.textContent = a[1];
     b.tabIndex = -1;
     b.setAttribute('aria-label', 'Scroll ' + a[0]);
-    b.onclick = function () { row.scrollLeft += a[2] * row.clientWidth * 0.8; };
+    b.onclick = function () { row.scrollBy({ left: a[2] * row.clientWidth * 0.8, behavior: 'smooth' }); };
     s.appendChild(b);
   });
   return s;
 }
 // add cards in batches so big categories don't freeze the TV
 function addCards(row, list, make, from) {
-  list.slice(from, from + 40).forEach(function (item) { row.appendChild(make(item)); });
-  if (list.length > from + 40) {
+  list.slice(from, from + 20).forEach(function (item) { row.appendChild(make(item)); });
+  if (list.length > from + 20) {
     var more = card('More \u2192', '', function () {
       more.remove();
-      addCards(row, list, make, from + 40);
-      var next = row.children[from + 40];
+      addCards(row, list, make, from + 20);
+      var next = row.children[from + 20];
       if (next) next.focus();
     });
     row.appendChild(more);
@@ -143,7 +145,7 @@ function loadRow(s) {
 }
 var watcher = window.IntersectionObserver && new IntersectionObserver(function (found) {
   found.forEach(function (f) { if (f.isIntersecting) loadRow(f.target); });
-}, { rootMargin: '400px' });
+}, { rootMargin: '200px' });
 
 function openTab(type) {
   var mine = ++tabNo;
