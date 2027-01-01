@@ -70,8 +70,9 @@ var TYPES = {
 };
 
 // Only categories whose name matches are shown. Add words here to show more.
-function wanted(name) {
+function wanted(name, type) {
   name = String(name);
+  if (type !== 'live') return /hindi|punjabi|bollywood/i.test(name);
   var indian = /\bindia(n)?\b|hindi|punjabi|^\W*IN\b/i.test(name);
   // sports only when the category is marked as Indian
   if (/sport|cricket/i.test(name)) return indian;
@@ -167,7 +168,7 @@ function openTab(type) {
   window.scrollTo(0, 0);
   api(TYPES[type].cats).then(function (cats) {
     if (mine !== tabNo) return;
-    cats = cats.filter(function (c) { return wanted(c.category_name); });
+    cats = cats.filter(function (c) { return wanted(c.category_name, type); });
     $('status').textContent = cats.length ? '' : 'No Hindi, Punjabi or sports categories here';
     cats.forEach(function (c, i) {
       var s = makeRow(c.category_name, type === 'live');
