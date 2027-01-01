@@ -1,0 +1,232 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>IPTV Player</title>
+<style>
+body{margin:0;background:#101418;color:#fff;font:20px sans-serif}
+#login{max-width:460px;margin:8vh auto;padding:16px}
+input,button{display:block;width:100%;box-sizing:border-box;font:inherit;color:#fff;background:#222a33;border:2px solid transparent;border-radius:10px;padding:10px;margin:8px 0;text-align:left}
+:focus{outline:none;border-color:#3ea6ff}
+#main{display:none;height:100vh;flex-wrap:wrap;align-content:flex-start}
+#tabs{display:flex;gap:8px;width:100%;padding:0 8px;box-sizing:border-box}
+#tabs .on{background:#1d5f99}
+.list{height:calc(100vh - 80px)}
+.list{overflow-y:auto;width:26%;padding:0 8px}
+#view{flex:1;padding:8px}
+video{width:100%;max-height:80vh;background:#000}
+@media(max-width:700px){#main{height:auto}#tabs{order:-2}.list{width:50%;box-sizing:border-box;height:55vh}#view{flex-basis:100%;order:-1}}
+body{background:#0b0d14;font-family:system-ui,sans-serif}
+#login{background:#151926;border-radius:20px;padding:28px}
+#login h2{margin-top:0}
+input,button{background:#1a1f2e;border-radius:14px;padding:12px 16px}
+#login>button{background:#6c5ce7;text-align:center;font-weight:bold}
+#main{background:#0b0d14}
+#tabs{padding:10px 8px}
+#tabs button{border-radius:30px;text-align:center}
+#tabs .on{background:#6c5ce7}
+.list button{display:flex;align-items:center}
+.list img{width:52px;height:52px;object-fit:contain;background:#000;border-radius:8px;margin-right:12px;flex-shrink:0}
+.list img.poster{height:76px;object-fit:cover}
+button:focus{background:#2b3148;border-color:#a99cff}
+#tabs button:focus,#login>button:focus{border-color:#fff}
+video{border-radius:18px}
+#now{font-size:26px;font-weight:bold}
+#out{width:auto}
+#main.grid #chans{flex:1;display:flex;flex-wrap:wrap;align-content:flex-start;gap:12px}
+#main.grid #chans button{display:block;width:150px;margin:0;padding:8px;text-align:center;font-size:16px}
+#main.grid #chans img{display:block;width:100%;height:190px;margin:0 0 8px;object-fit:cover}
+#main.grid #view,#main.playing .list{display:none}
+#main.grid.playing #chans{display:none}
+#main.playing #view{display:block;flex-basis:100%}
+#close{display:none;width:auto}
+#main.playing #close{display:block}
+</style>
+</head>
+<body>
+<form id="login">
+  <h2>Xtream login</h2>
+  <input id="server" placeholder="Server URL, e.g. http://example.com:8080" required>
+  <input id="user" placeholder="Username" autocomplete="off" required>
+  <input id="pass" type="password" placeholder="Password" required>
+  <button>Sign in</button>
+  <p id="msg"></p>
+</form>
+<div id="main">
+  <div id="tabs"><button data-t="live">Live TV</button><button data-t="vod">Movies</button><button data-t="series">Series</button></div>
+  <div class="list" id="cats"></div>
+  <div class="list" id="chans"></div>
+  <div id="view"><video id="video" controls autoplay playsinline></video><p id="now"></p><button id="close">← Back to list</button><button id="out">Sign out</button></div>
+</div>
+<script src="https://cdn.jsdelivr.net/npm/hls.js@1"></script>
+<script>
+var $ = function (id) { return document.getElementById(id); };
+var acct = null, hls = null;
+try { acct = JSON.parse(localStorage.getItem('xtream')); } catch (e) {}
+
+function api(action, extra) {
+  var url = acct.server + '/player_api.php?username=' + encodeURIComponent(acct.user) +
+    '&password=' + encodeURIComponent(acct.pass) + (action ? '&action=' + action : '') + (extra || '');
+  return fetch(url).then(function (r) {
+    if (!r.ok) throw new Error('Server error ' + r.status);
+    return r.json();
+  });
+}
+function fail(e) {
+  var text = 'Could not connect: ' + e.message;
+  $('msg').textContent = text;
+  $('now').textContent = text;
+}
+function fill(box, items, label, pick) {
+  box.textContent = '';
+  items.forEach(function (item) {
+    var b = document.createElement('button');
+    var pic = item.stream_icon || item.cover;
+    if (pic) {
+      var img = document.createElement('img');
+      img.loading = 'lazy';
+      img.alt = '';
+      if (box.id === 'chans' && !item.stream_icon || item.stream_type === 'movie') img.className = 'poster';
+      img.onerror = function () { this.remove(); };
+      img.src = pic;
+      b.appendChild(img);
+    }
+    b.appendChild(document.createTextNode(item[label]));
+    b.onclick = function () { pick(item); };
+    box.appendChild(b);
+  });
+  if (box.firstChild) box.firstChild.focus();
+}
+function play(kind, id, ext, name) {
+  var src = acct.server + '/' + kind + '/' + encodeURIComponent(acct.user) + '/' +
+    encodeURIComponent(acct.pass) + '/' + encodeURIComponent(id) + '.' + ext;
+  var v = $('video');
+  $('now').textContent = name;
+  if (kind !== 'live') $('main').classList.add('playing');
+  if (hls) { hls.destroy(); hls = null; }
+  v.onerror = function () { $('now').textContent = 'This TV cannot play this file'; };
+  if (ext === 'm3u8' && window.Hls && Hls.isSupported()) {
+    hls = new Hls();
+    hls.on(Hls.Events.ERROR, function (e, d) {
+      if (d.fatal) $('now').textContent = 'This video failed to play';
+    });
+    hls.loadSource(src);
+    hls.attachMedia(v);
+  } else {
+    v.src = src;
+  }
+  var p = v.play();
+  if (p) p.catch(function () {});
+}
+var TYPES = {
+  live: { cats: 'get_live_categories', items: 'get_live_streams' },
+  vod: { cats: 'get_vod_categories', items: 'get_vod_streams' },
+  series: { cats: 'get_series_categories', items: 'get_series' }
+};
+var request = 0;
+function load(action, extra, done) {
+  var mine = ++request;
+  $('now').textContent = 'Loading...';
+  api(action, extra).then(function (data) {
+    if (mine !== request) return;
+    $('now').textContent = '';
+    done(data);
+  }).catch(fail);
+}
+function episodes(show, shows) {
+  load('get_series_info', '&series_id=' + encodeURIComponent(show.series_id), function (info) {
+    var list = [{ label: '\u2190 Back', back: true }];
+    Object.keys(info.episodes || {}).forEach(function (season) {
+      info.episodes[season].forEach(function (ep) {
+        list.push({ label: 'S' + season + ' E' + ep.episode_num + ' ' + ep.title, ep: ep });
+      });
+    });
+    fill($('chans'), list, 'label', function (x) {
+      if (x.back) showItems('series', shows);
+      else play('series', x.ep.id, x.ep.container_extension || 'mp4', x.label);
+    });
+  });
+}
+function showItems(type, list) {
+  fill($('chans'), list, 'name', function (item) {
+    if (type === 'live') play('live', item.stream_id, 'm3u8', item.name);
+    else if (type === 'vod') play('movie', item.stream_id, item.container_extension || 'mp4', item.name);
+    else episodes(item, list);
+  });
+}
+function stop() {
+  var v = $('video');
+  if (hls) { hls.destroy(); hls = null; }
+  v.onerror = null;
+  v.pause();
+  v.removeAttribute('src');
+  v.load();
+  $('now').textContent = '';
+  $('main').classList.remove('playing');
+}
+$('close').onclick = function () {
+  stop();
+  var first = $('chans').querySelector('button');
+  if (first) first.focus();
+};
+function openTab(type) {
+  stop();
+  $('main').classList.toggle('grid', type !== 'live');
+  Array.prototype.forEach.call($('tabs').children, function (b) {
+    b.className = b.getAttribute('data-t') === type ? 'on' : '';
+  });
+  $('cats').textContent = '';
+  $('chans').textContent = '';
+  load(TYPES[type].cats, '', function (cats) {
+    fill($('cats'), cats, 'category_name', function (c) {
+      load(TYPES[type].items, '&category_id=' + encodeURIComponent(c.category_id), function (list) {
+        showItems(type, list);
+      });
+    });
+  });
+}
+Array.prototype.forEach.call($('tabs').children, function (b) {
+  b.onclick = function () { openTab(b.getAttribute('data-t')); };
+});
+function start() {
+  $('msg').textContent = 'Connecting...';
+  api('').then(function (info) {
+    if (!info.user_info || Number(info.user_info.auth) !== 1) throw new Error('wrong username or password');
+    try { localStorage.setItem('xtream', JSON.stringify(acct)); } catch (e) {}
+    $('login').style.display = 'none';
+    $('main').style.display = 'flex';
+    openTab('live');
+  }).catch(fail);
+}
+$('login').onsubmit = function (e) {
+  e.preventDefault();
+  var host = $('server').value.trim().replace(/\/+$/, '');
+  if (!/^https?:\/\//i.test(host)) host = 'http://' + host;
+  acct = { server: host, user: $('user').value.trim(), pass: $('pass').value };
+  start();
+};
+$('out').onclick = function () {
+  try { localStorage.removeItem('xtream'); } catch (e) {}
+  location.reload();
+};
+var DIRS = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
+document.addEventListener('keydown', function (e) {
+  var d = DIRS[e.key], el = document.activeElement;
+  if (!d || (el.tagName === 'INPUT' && d[0])) return;
+  var from = el.getBoundingClientRect(), best = null, score = Infinity;
+  Array.prototype.forEach.call(document.querySelectorAll('input,button'), function (n) {
+    var r = n.getBoundingClientRect();
+    if (n === el || !r.width) return;
+    var x = r.left + r.width / 2 - from.left - from.width / 2;
+    var y = r.top + r.height / 2 - from.top - from.height / 2;
+    var ahead = x * d[0] + y * d[1];
+    var side = Math.abs(x * d[1]) + Math.abs(y * d[0]);
+    if (ahead > 5 && ahead + side * 3 < score) { score = ahead + side * 3; best = n; }
+  });
+  if (best) { e.preventDefault(); best.focus(); best.scrollIntoView({ block: 'nearest' }); }
+});
+if (acct) start();
+</script>
+</body>
+</html>
