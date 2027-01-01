@@ -31,6 +31,12 @@ h2{margin:18px 4vw 4px;font-size:22px}
 #player.open{display:flex}
 #bar{display:flex;align-items:center;gap:14px;padding:8px 16px}
 video{flex:1;min-height:0;width:100%}
+.row button:hover{transform:scale(1.07);border-color:#d6202a}
+#tabs button:hover,#close:hover,#login button:hover{border-color:#fff}
+section{position:relative}
+section .arrow{position:absolute;top:50%;z-index:1;width:3.6vw;min-width:44px;height:90px;padding:0;font-size:36px;background:rgba(0,0,0,.85)}
+.arrow.left{left:0}.arrow.right{right:0}
+.arrow:hover{background:#d6202a}
 </style>
 </head>
 <body>
@@ -97,6 +103,16 @@ function makeRow(title, wide) {
   row.className = wide ? 'row wide' : 'row';
   s.appendChild(h);
   s.appendChild(row);
+  // for TV browsers that move a cursor instead of focus
+  [['left', '\u2039', -1], ['right', '\u203a', 1]].forEach(function (a) {
+    var b = document.createElement('button');
+    b.className = 'arrow ' + a[0];
+    b.textContent = a[1];
+    b.tabIndex = -1;
+    b.setAttribute('aria-label', 'Scroll ' + a[0]);
+    b.onclick = function () { row.scrollLeft += a[2] * row.clientWidth * 0.8; };
+    s.appendChild(b);
+  });
   return s;
 }
 // add cards in batches so big categories don't freeze the TV
@@ -146,14 +162,14 @@ function openTab(type) {
       var load = function () {
         api(TYPES[type].items, '&category_id=' + encodeURIComponent(c.category_id)).then(function (list) {
           if (!list.length) { s.remove(); return; }
-          addCards(s.lastChild, list, function (item) { return itemCard(type, item); }, 0);
+          addCards(s.querySelector('.row'), list, function (item) { return itemCard(type, item); }, 0);
         }).catch(function () {
           var retry = card('Try again', '', function () {
             retry.remove();
             s.load = load;
             loadRow(s);
           });
-          s.lastChild.appendChild(retry);
+          s.querySelector('.row').appendChild(retry);
         });
       };
       s.load = load;
@@ -174,13 +190,13 @@ function episodes(show) {
     window.scrollTo(0, 0);
     Object.keys(info.episodes || {}).forEach(function (season) {
       var s = makeRow(show.name + ' - Season ' + season, true);
-      addCards(s.lastChild, info.episodes[season], function (ep) {
+      addCards(s.querySelector('.row'), info.episodes[season], function (ep) {
         var name = 'E' + ep.episode_num + ' ' + ep.title;
         return card(name, '', function () { play('series', ep.id, ep.container_extension || 'mp4', name); });
       }, 0);
       $('rows').appendChild(s);
     });
-    var first = $('rows').querySelector('button');
+    var first = $('rows').querySelector('.row button');
     if (first) first.focus();
     else $('status').textContent = 'No episodes found';
   }).catch(fail);
@@ -287,13 +303,13 @@ document.addEventListener('keydown', function (e) {
       if (other) {
         loadRow(other);
         loadRow(other.nextElementSibling);
-        next = nearest(other.querySelectorAll('button'), el);
+        next = nearest(other.querySelectorAll('.row button'), el);
       } else if (step < 0) next = $('tabs').querySelector('.on');
     }
   } else if (side) {
     next = el.parentNode === $('tabs') ? el[side] : $('tabs').querySelector('button');
   } else if (step > 0) {
-    next = $('rows').querySelector('button');
+    next = $('rows').querySelector('.row button');
   }
   e.preventDefault();
   if (next) go(next);
