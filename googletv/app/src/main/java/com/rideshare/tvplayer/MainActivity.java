@@ -181,11 +181,18 @@ public class MainActivity extends Activity {
             tabs.addView(buttons[i], spaced());
         }
         tabs.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1));
-        tabs.addView(button("Sign out", v -> {
+        Button signOut = button("Sign out", v -> {
             prefs.edit().clear().apply();
             stop();
             showLogin("");
-        }));
+        });
+        Button choose = button(playerLabel(), null);
+        choose.setOnClickListener(v -> {
+            prefs.edit().putBoolean("external", !prefs.getBoolean("external", false)).apply();
+            choose.setText(playerLabel());
+        });
+        tabs.addView(choose, spaced());
+        tabs.addView(signOut);
         screen.addView(tabs);
         status = text("", 16, GREY);
         status.setPadding(dp(32), 0, dp(32), 0);
@@ -305,6 +312,11 @@ public class MainActivity extends Activity {
             int index = i;
             Button b = listButton((i + 1) + "  " + channels.get(i).optString("name"));
             b.setOnClickListener(v -> {
+                if (prefs.getBoolean("external", false)) {
+                    openExternal(api.stream("live", channels.get(index).optString("stream_id"), "ts"),
+                            channels.get(index).optString("name"));
+                    return;
+                }
                 if (previewed != index) tune(index);
                 openFull();
             });
@@ -442,10 +454,8 @@ public class MainActivity extends Activity {
             card.setOnClickListener(v -> {
                 if (films) {
                     returnFocus = v;
-                    fallbacks.clear();
-                    start(api.stream("movie", item.optString("stream_id"),
-                            item.optString("container_extension", "mp4")));
-                    openFull();
+                    watch(api.stream("movie", item.optString("stream_id"),
+                            item.optString("container_extension", "mp4")), name);
                 } else {
                     showEpisodes(item.optString("series_id"), name, art);
                 }
@@ -523,9 +533,8 @@ public class MainActivity extends Activity {
                             + "  " + e.optString("title"));
                     b.setOnClickListener(v -> {
                         returnFocus = v;
-                        fallbacks.clear();
-                        start(api.stream("series", e.optString("id"), e.optString("container_extension", "mp4")));
-                        openFull();
+                        watch(api.stream("series", e.optString("id"), e.optString("container_extension", "mp4")),
+                                show);
                     });
                     list.addView(b);
                 }
@@ -535,6 +544,33 @@ public class MainActivity extends Activity {
     }
 
     // ---------- playback ----------
+
+    private String playerLabel() {
+        return prefs.getBoolean("external", false) ? "Player: Other app" : "Player: Built-in";
+    }
+
+    private void watch(String url, String title) {
+        if (prefs.getBoolean("external", false)) {
+            openExternal(url, title);
+            return;
+        }
+        fallbacks.clear();
+        start(url);
+        openFull();
+    }
+
+    /** Hands the video to VLC or another installed player. */
+    private void openExternal(String url, String title) {
+        stop();
+        android.content.Intent view = new android.content.Intent(android.content.Intent.ACTION_VIEW)
+                .setDataAndType(android.net.Uri.parse(url), "video/*")
+                .putExtra("title", title);
+        try {
+            startActivity(android.content.Intent.createChooser(view, "Play with"));
+        } catch (android.content.ActivityNotFoundException e) {
+            toast("No video player found. Install VLC from the Play Store.");
+        }
+    }
 
     private void start(String url) {
         player.setMediaItem(MediaItem.fromUri(url));
