@@ -72,9 +72,11 @@ var TYPES = {
 // Only categories whose name matches are shown. Add words here to show more.
 function wanted(name) {
   name = String(name);
-  if (/hindi|punjabi|bollywood|sport|cricket/i.test(name)) return true;
-  return /\bindia(n)?\b/i.test(name) &&
-    !/tamil|telugu|malayalam|kannada|bengali|bangla|marathi|gujarati|urdu|english/i.test(name);
+  var indian = /\bindia(n)?\b|hindi|punjabi|^\W*IN\b/i.test(name);
+  // sports only when the category is marked as Indian
+  if (/sport|cricket/i.test(name)) return indian;
+  if (/hindi|punjabi|bollywood/i.test(name)) return true;
+  return indian && !/tamil|telugu|malayalam|kannada|bengali|bangla|marathi|gujarati|urdu|english/i.test(name);
 }
 function api(action, extra) {
   var url = acct.server + '/player_api.php?username=' + encodeURIComponent(acct.user) +
