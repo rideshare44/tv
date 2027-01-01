@@ -28,6 +28,9 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import org.json.JSONArray;
 import org.json.JSONObject;
+import org.videolan.libvlc.LibVLC;
+import org.videolan.libvlc.Media;
+import org.videolan.libvlc.util.VLCVideoLayout;
 
 public class MainActivity extends Activity {
     private static final int RED = 0xFFD6202A, DARK = 0xFF0D0D0F, CARD = 0xFF1F1F23, GREY = 0xFFB8B8C0;
@@ -49,6 +52,14 @@ public class MainActivity extends Activity {
     /** Goes up whenever the screen changes, so late replies are ignored. */
     private int generation;
     private String tab = "live";
+
+    private static final int VLC = 0, STANDARD = 1, OTHER = 2;
+
+    private LibVLC libVlc;
+    private org.videolan.libvlc.MediaPlayer vlc;
+    private VLCVideoLayout vlcPreview, vlcFull, vlcAttached;
+    private String currentUrl;
+    private boolean failed;
 
     // live TV
     private LinearLayout channelList;
@@ -85,8 +96,7 @@ public class MainActivity extends Activity {
                 String why = error.getErrorCodeName();
                 if (cause instanceof HttpDataSource.InvalidResponseCodeException)
                     why += " " + ((HttpDataSource.InvalidResponseCodeException) cause).responseCode;
-                toast("This video failed to play (" + why + ")");
-                if (tab.equals("live") && guide != null) guide.setText("Could not play this channel\n" + why);
+                showFailure(why);
             }
         });
 
@@ -98,6 +108,20 @@ public class MainActivity extends Activity {
         full.setVisibility(View.GONE);
         fullView = new PlayerView(this);
         full.addView(fullView);
+        vlcFull = new VLCVideoLayout(this);
+        full.addView(vlcFull);
+
+        libVlc = new LibVLC(this, new ArrayList<>(Arrays.asList("--network-caching=1500", "--http-reconnect")));
+        vlc = new org.videolan.libvlc.MediaPlayer(libVlc);
+        vlc.setEventListener(event -> {
+            if (event.type != org.videolan.libvlc.MediaPlayer.Event.EncounteredError) return;
+            String broken = currentUrl;
+            main.post(() -> {
+                if (broken == null || !broken.equals(currentUrl)) return;
+                if (!fallbacks.isEmpty()) start(fallbacks.poll());
+                else showFailure("VLC could not open the stream");
+            });
+        });
         root.addView(screen);
         root.addView(full);
         setContentView(root);
@@ -188,8 +212,10 @@ public class MainActivity extends Activity {
         });
         Button choose = button(playerLabel(), null);
         choose.setOnClickListener(v -> {
-            prefs.edit().putBoolean("external", !prefs.getBoolean("external", false)).apply();
+            stop();
+            prefs.edit().putInt("player", (mode() + 1) % 3).apply();
             choose.setText(playerLabel());
+            openTab(tab);
         });
         tabs.addView(choose, spaced());
         tabs.addView(signOut);
@@ -262,12 +288,20 @@ public class MainActivity extends Activity {
 
         LinearLayout side = column();
         side.setPadding(dp(16), 0, 0, 0);
+        FrameLayout box = new FrameLayout(this);
+        box.setBackgroundColor(Color.BLACK);
         preview = new PlayerView(this);
         preview.setUseController(false);
-        preview.setPlayer(player);
         preview.setFocusable(false);
         preview.setDescendantFocusability(ViewGroup.FOCUS_BLOCK_DESCENDANTS);
-        side.addView(preview, new LinearLayout.LayoutParams(-1, dp(210)));
+        vlcPreview = new VLCVideoLayout(this);
+        if (mode() == VLC) {
+            box.addView(vlcPreview);
+        } else {
+            preview.setPlayer(player);
+            box.addView(preview);
+        }
+        side.addView(box, new LinearLayout.LayoutParams(-1, dp(210)));
         channelName = text("", 22, Color.WHITE);
         channelName.setPadding(0, dp(10), 0, dp(6));
         guide = text("Highlight a channel for a preview. Press OK for full screen.", 15, GREY);
@@ -312,7 +346,7 @@ public class MainActivity extends Activity {
             int index = i;
             Button b = listButton((i + 1) + "  " + channels.get(i).optString("name"));
             b.setOnClickListener(v -> {
-                if (prefs.getBoolean("external", false)) {
+                if (mode() == OTHER) {
                     openExternal(api.stream("live", channels.get(index).optString("stream_id"), "ts"),
                             channels.get(index).optString("name"));
                     return;
@@ -366,7 +400,7 @@ public class MainActivity extends Activity {
                 if (at > 0) out.append(time.format(new Date(at))).append("  ");
                 out.append(decode(e.optString("title"))).append('\n');
             }
-            if (player.getPlayerError() != null) return;
+            if (failed) return;
             guide.setText(out.length() == 0 ? "No guide for this channel" : out.toString());
         });
     }
@@ -545,18 +579,42 @@ public class MainActivity extends Activity {
 
     // ---------- playback ----------
 
+    private int mode() {
+        return prefs.getInt("player", VLC);
+    }
+
+    private void showFailure(String why) {
+        failed = true;
+        toast("This video failed to play (" + why + ")");
+        if (tab.equals("live") && guide != null) guide.setText("Could not play this channel\n" + why);
+    }
+
+    private void attachVlc(VLCVideoLayout target) {
+        if (vlcAttached == target) return;
+        if (vlcAttached != null) vlc.detachViews();
+        vlcAttached = target;
+        if (target != null) vlc.attachViews(target, null, false, false);
+    }
+
+    /** Moves VLC between the preview and full screen by reopening the stream. */
+    private void moveVlc(VLCVideoLayout target) {
+        vlc.stop();
+        attachVlc(target);
+        if (currentUrl != null) start(currentUrl);
+    }
+
     private String playerLabel() {
-        return prefs.getBoolean("external", false) ? "Player: Other app" : "Player: Built-in";
+        return new String[]{"Player: VLC", "Player: Standard", "Player: Other app"}[mode()];
     }
 
     private void watch(String url, String title) {
-        if (prefs.getBoolean("external", false)) {
+        if (mode() == OTHER) {
             openExternal(url, title);
             return;
         }
         fallbacks.clear();
-        start(url);
         openFull();
+        start(url);
     }
 
     /** Hands the video to VLC or another installed player. */
@@ -573,6 +631,17 @@ public class MainActivity extends Activity {
     }
 
     private void start(String url) {
+        currentUrl = url;
+        failed = false;
+        if (mode() == VLC) {
+            attachVlc(full.getVisibility() == View.VISIBLE ? vlcFull : vlcPreview);
+            Media media = new Media(libVlc, android.net.Uri.parse(url));
+            media.setHWDecoderEnabled(true, false);
+            vlc.setMedia(media);
+            media.release();
+            vlc.play();
+            return;
+        }
         player.setMediaItem(MediaItem.fromUri(url));
         player.prepare();
         player.play();
@@ -582,6 +651,9 @@ public class MainActivity extends Activity {
         if (pendingPreview != null) main.removeCallbacks(pendingPreview);
         fallbacks.clear();
         playing = previewed = -1;
+        currentUrl = null;
+        vlc.stop();
+        attachVlc(null);
         player.stop();
         player.clearMediaItems();
     }
@@ -591,6 +663,15 @@ public class MainActivity extends Activity {
         if (live) returnFocus = getCurrentFocus();
         full.setVisibility(View.VISIBLE);
         screen.setDescendantFocusability(ViewGroup.FOCUS_BLOCK_DESCENDANTS);
+        boolean useVlc = mode() == VLC;
+        fullView.setVisibility(useVlc ? View.GONE : View.VISIBLE);
+        vlcFull.setVisibility(useVlc ? View.VISIBLE : View.GONE);
+        if (useVlc) {
+            if (live) moveVlc(vlcFull);
+            full.setFocusable(true);
+            full.requestFocus();
+            return;
+        }
         if (live) PlayerView.switchTargetView(player, preview, fullView);
         else fullView.setPlayer(player);
         fullView.setUseController(!live);
@@ -601,7 +682,8 @@ public class MainActivity extends Activity {
         full.setVisibility(View.GONE);
         screen.setDescendantFocusability(ViewGroup.FOCUS_AFTER_DESCENDANTS);
         if (tab.equals("live")) {
-            PlayerView.switchTargetView(player, fullView, preview);
+            if (mode() == VLC) moveVlc(vlcPreview);
+            else PlayerView.switchTargetView(player, fullView, preview);
             View target = playing >= 0 && playing < channelList.getChildCount()
                     ? channelList.getChildAt(playing) : returnFocus;
             if (target != null) target.requestFocus();
@@ -610,6 +692,22 @@ public class MainActivity extends Activity {
             fullView.setPlayer(null);
             if (returnFocus != null) returnFocus.requestFocus();
         }
+    }
+
+    /** Remote buttons for movies and episodes playing in VLC. */
+    private void vlcKey(int key) {
+        if (key == KeyEvent.KEYCODE_DPAD_CENTER || key == KeyEvent.KEYCODE_ENTER
+                || key == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE) {
+            if (vlc.isPlaying()) vlc.pause();
+            else vlc.play();
+            return;
+        }
+        int step = key == KeyEvent.KEYCODE_DPAD_RIGHT || key == KeyEvent.KEYCODE_MEDIA_FAST_FORWARD ? 30000
+                : key == KeyEvent.KEYCODE_DPAD_LEFT || key == KeyEvent.KEYCODE_MEDIA_REWIND ? -30000 : 0;
+        if (step == 0 || vlc.getLength() <= 0) return;
+        long to = Math.max(0, Math.min(vlc.getLength() - 1000, vlc.getTime() + step));
+        vlc.setTime(to);
+        toast((to / 60000) + " of " + (vlc.getLength() / 60000) + " min");
     }
 
     @Override
@@ -630,6 +728,11 @@ public class MainActivity extends Activity {
                     }
                     return true;
                 }
+            } else if (mode() == VLC) {
+                if (key == KeyEvent.KEYCODE_VOLUME_UP || key == KeyEvent.KEYCODE_VOLUME_DOWN
+                        || key == KeyEvent.KEYCODE_VOLUME_MUTE) return super.dispatchKeyEvent(e);
+                if (e.getAction() == KeyEvent.ACTION_DOWN) vlcKey(key);
+                return true;
             } else if (fullView.dispatchKeyEvent(e)) {
                 return true;
             }
@@ -641,18 +744,22 @@ public class MainActivity extends Activity {
     protected void onStop() {
         super.onStop();
         player.pause();
+        if (vlc.isPlaying()) vlc.pause();
     }
 
     @Override
     protected void onStart() {
         super.onStart();
         if (player != null && player.getMediaItemCount() > 0) player.play();
+        if (vlc != null && mode() == VLC && currentUrl != null) vlc.play();
     }
 
     @Override
     protected void onDestroy() {
         super.onDestroy();
         player.release();
+        vlc.release();
+        libVlc.release();
         io.shutdownNow();
     }
 
