@@ -18,15 +18,18 @@ input,button{box-sizing:border-box;font:inherit;color:#fff;background:#1f1f23;bo
 #tabs .on{background:#d6202a;font-weight:bold}
 #out{margin-left:auto;font-size:14px}
 #status{padding:0 4vw;color:#bbb}
-section{scroll-margin-top:80px}
-h2{margin:18px 4vw 4px;font-size:22px}
-.row{display:flex;gap:10px;overflow-x:auto;padding:8px 4vw;min-height:80px;scroll-padding:0 4vw;scrollbar-width:none}
-.row button{position:relative;flex:0 0 160px;height:240px;padding:0;overflow:hidden;scroll-margin-top:130px}
-.row.wide button{flex-basis:220px;height:124px}
-.row button:focus{border-color:#d6202a}
-.row img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;background:#000}
-.row.wide img{object-fit:contain;padding:8px 8px 34px;box-sizing:border-box}
-.row span{position:absolute;left:0;right:0;bottom:0;padding:8px;background:rgba(0,0,0,.75);font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.layout{display:flex;align-items:flex-start;gap:16px;padding:8px 2vw}
+#side{position:sticky;top:76px;width:24%;max-height:calc(100vh - 90px);overflow-y:auto;flex-shrink:0}
+#side button{display:block;width:100%;margin:0 0 8px;text-align:left}
+#side .on{background:#d6202a;font-weight:bold}
+#side button:hover,#tabs button:hover,#close:hover,#login button:hover,#rows button:hover{border-color:#fff}
+#rows{flex:1;display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:12px;padding:4px}
+#rows.wide{grid-template-columns:repeat(auto-fill,minmax(200px,1fr))}
+#rows button{position:relative;height:230px;padding:0;overflow:hidden;scroll-margin:90px}
+#rows.wide button{height:130px}
+#rows img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;background:#000}
+#rows.wide img{object-fit:contain;padding:8px 8px 34px;box-sizing:border-box}
+#rows span{position:absolute;left:0;right:0;bottom:0;padding:8px;background:rgba(0,0,0,.75);font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #player{display:none;position:fixed;inset:0;z-index:2;background:#000;flex-direction:column}
 #player.open{display:flex}
 #bar{display:flex;align-items:center;gap:14px;padding:8px 16px}
@@ -52,7 +55,10 @@ section{content-visibility:auto;contain-intrinsic-size:auto 300px}
 <div id="main">
   <div id="tabs"><button data-t="live">Live TV</button><button data-t="vod">Movies</button><button data-t="series">Series</button><button id="out">Sign out</button></div>
   <div id="status"></div>
-  <div id="rows"></div>
+  <div class="layout">
+    <div id="side"></div>
+    <div id="rows"></div>
+  </div>
 </div>
 <div id="player">
   <div id="bar"><button id="close">← Back</button><span id="now"></span></div>
@@ -107,26 +113,6 @@ function card(name, pic, pick) {
   b.onclick = function () { lastCard = b; pick(); };
   return b;
 }
-function makeRow(title, wide) {
-  var s = document.createElement('section');
-  var h = document.createElement('h2');
-  h.textContent = title;
-  var row = document.createElement('div');
-  row.className = wide ? 'row wide' : 'row';
-  s.appendChild(h);
-  s.appendChild(row);
-  // for TV browsers that move a cursor instead of focus
-  [['left', '\u2039', -1], ['right', '\u203a', 1]].forEach(function (a) {
-    var b = document.createElement('button');
-    b.className = 'arrow ' + a[0];
-    b.textContent = a[1];
-    b.tabIndex = -1;
-    b.setAttribute('aria-label', 'Scroll ' + a[0]);
-    b.onclick = function () { row.scrollBy({ left: a[2] * row.clientWidth * 0.8, behavior: 'smooth' }); };
-    s.appendChild(b);
-  });
-  return s;
-}
 // add cards in batches so big categories don't freeze the TV
 function addCards(row, list, make, from) {
   list.slice(from, from + 20).forEach(function (item) { row.appendChild(make(item)); });
@@ -147,71 +133,65 @@ function itemCard(type, item) {
     else episodes(item);
   });
 }
-function loadRow(s) {
-  if (!s || !s.load) return;
-  var load = s.load;
-  s.load = null;
-  load();
+var listNo = 0;
+function clearGrid() {
+  $('rows').textContent = '';
+  window.scrollTo(0, 0);
 }
-var watcher = window.IntersectionObserver && new IntersectionObserver(function (found) {
-  found.forEach(function (f) { if (f.isIntersecting) loadRow(f.target); });
-}, { rootMargin: '200px' });
-
+function openCategory(type, id, button) {
+  var mine = ++listNo;
+  Array.prototype.forEach.call($('side').children, function (b) { b.className = b === button ? 'on' : ''; });
+  $('rows').className = type === 'live' ? 'wide' : '';
+  clearGrid();
+  $('status').textContent = 'Loading...';
+  api(TYPES[type].items, '&category_id=' + encodeURIComponent(id)).then(function (list) {
+    if (mine !== listNo) return;
+    $('status').textContent = list.length ? '' : 'Nothing in this category';
+    addCards($('rows'), list, function (item) { return itemCard(type, item); }, 0);
+  }).catch(function (e) { if (mine === listNo) fail(e); });
+}
 function openTab(type) {
   var mine = ++tabNo;
+  listNo++;
   Array.prototype.forEach.call(document.querySelectorAll('[data-t]'), function (b) {
     b.className = b.getAttribute('data-t') === type ? 'on' : '';
   });
-  if (watcher) watcher.disconnect();
-  $('rows').textContent = '';
+  $('side').textContent = '';
+  $('rows').className = type === 'live' ? 'wide' : '';
+  clearGrid();
   $('status').textContent = 'Loading...';
-  window.scrollTo(0, 0);
   api(TYPES[type].cats).then(function (cats) {
     if (mine !== tabNo) return;
     cats = cats.filter(function (c) { return wanted(c.category_name, type); });
-    $('status').textContent = cats.length ? '' : 'No Hindi, Punjabi or sports categories here';
-    cats.forEach(function (c, i) {
-      var s = makeRow(c.category_name, type === 'live');
-      var load = function () {
-        api(TYPES[type].items, '&category_id=' + encodeURIComponent(c.category_id)).then(function (list) {
-          if (!list.length) { s.remove(); return; }
-          addCards(s.querySelector('.row'), list, function (item) { return itemCard(type, item); }, 0);
-        }).catch(function () {
-          var retry = card('Try again', '', function () {
-            retry.remove();
-            s.load = load;
-            loadRow(s);
-          });
-          s.querySelector('.row').appendChild(retry);
-        });
-      };
-      s.load = load;
-      $('rows').appendChild(s);
-      if (watcher) watcher.observe(s);
-      if (!watcher || i < 3) loadRow(s);
+    $('status').textContent = cats.length ? '' : 'No matching categories here';
+    cats.forEach(function (c) {
+      var b = document.createElement('button');
+      b.textContent = c.category_name;
+      b.onclick = function () { openCategory(type, c.category_id, b); };
+      $('side').appendChild(b);
     });
+    if (cats.length) openCategory(type, cats[0].category_id, $('side').firstChild);
   }).catch(fail);
 }
 function episodes(show) {
-  var mine = tabNo;
+  var mine = ++listNo;
   $('status').textContent = 'Loading...';
   api('get_series_info', '&series_id=' + encodeURIComponent(show.series_id)).then(function (info) {
-    if (mine !== tabNo) return;
-    $('status').textContent = '';
-    if (watcher) watcher.disconnect();
-    $('rows').textContent = '';
-    window.scrollTo(0, 0);
+    if (mine !== listNo) return;
+    var list = [];
     Object.keys(info.episodes || {}).forEach(function (season) {
-      var s = makeRow(show.name + ' - Season ' + season, true);
-      addCards(s.querySelector('.row'), info.episodes[season], function (ep) {
-        var name = 'E' + ep.episode_num + ' ' + ep.title;
-        return card(name, '', function () { play('series', ep.id, ep.container_extension || 'mp4', name); });
-      }, 0);
-      $('rows').appendChild(s);
+      info.episodes[season].forEach(function (ep) {
+        list.push({ ep: ep, name: 'S' + season + ' E' + ep.episode_num + ' ' + ep.title });
+      });
     });
-    var first = $('rows').querySelector('.row button');
+    clearGrid();
+    $('rows').className = 'wide';
+    $('status').textContent = list.length ? show.name : 'No episodes found';
+    addCards($('rows'), list, function (x) {
+      return card(x.name, '', function () { play('series', x.ep.id, x.ep.container_extension || 'mp4', x.name); });
+    }, 0);
+    var first = $('rows').querySelector('button');
     if (first) first.focus();
-    else $('status').textContent = 'No episodes found';
   }).catch(fail);
 }
 function play(kind, id, ext, name) {
@@ -284,48 +264,25 @@ $('out').onclick = function () {
   try { localStorage.removeItem('xtream'); } catch (e) {}
   location.reload();
 };
-function nearest(list, from) {
-  var x = from.getBoundingClientRect().left, best = null;
-  Array.prototype.forEach.call(list, function (n) {
-    if (!best || Math.abs(n.getBoundingClientRect().left - x) < Math.abs(best.getBoundingClientRect().left - x)) best = n;
-  });
-  return best;
-}
-function go(n) {
-  n.focus({ preventScroll: true });
-  n.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-}
+var DIRS = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
 document.addEventListener('keydown', function (e) {
-  var k = e.key, el = document.activeElement, next = null;
   if ($('player').className === 'open') {
-    if (k === 'Escape' || k === 'Backspace') { e.preventDefault(); closePlayer(); }
+    if (e.key === 'Escape' || e.key === 'Backspace') { e.preventDefault(); closePlayer(); }
     return;
   }
-  var step = k === 'ArrowDown' ? 1 : k === 'ArrowUp' ? -1 : 0;
-  var side = k === 'ArrowRight' ? 'nextElementSibling' : k === 'ArrowLeft' ? 'previousElementSibling' : '';
-  if (!step && !side) return;
-  var section = el.closest('section');
-  if ($('login').contains(el)) {
-    if (!step) return;
-    var fields = Array.prototype.slice.call($('login').querySelectorAll('input,button'));
-    next = fields[fields.indexOf(el) + step];
-  } else if (section) {
-    if (side) next = el[side];
-    else {
-      var other = step > 0 ? section.nextElementSibling : section.previousElementSibling;
-      if (other) {
-        loadRow(other);
-        loadRow(other.nextElementSibling);
-        next = nearest(other.querySelectorAll('.row button'), el);
-      } else if (step < 0) next = $('tabs').querySelector('.on');
-    }
-  } else if (side) {
-    next = el.parentNode === $('tabs') ? el[side] : $('tabs').querySelector('button');
-  } else if (step > 0) {
-    next = $('rows').querySelector('.row button');
-  }
-  e.preventDefault();
-  if (next) go(next);
+  var d = DIRS[e.key], el = document.activeElement;
+  if (!d || (el.tagName === 'INPUT' && d[0])) return;
+  var from = el.getBoundingClientRect(), best = null, score = Infinity;
+  Array.prototype.forEach.call(document.querySelectorAll('input,button'), function (n) {
+    var r = n.getBoundingClientRect();
+    if (n === el || !r.width) return;
+    var x = r.left + r.width / 2 - from.left - from.width / 2;
+    var y = r.top + r.height / 2 - from.top - from.height / 2;
+    var ahead = x * d[0] + y * d[1];
+    var side = Math.abs(x * d[1]) + Math.abs(y * d[0]);
+    if (ahead > 5 && ahead + side * 3 < score) { score = ahead + side * 3; best = n; }
+  });
+  if (best) { e.preventDefault(); best.focus(); best.scrollIntoView({ block: 'nearest' }); }
 });
 if (acct) signIn();
 </script>
