@@ -17,6 +17,7 @@ import androidx.media3.common.MediaItem;
 import androidx.media3.common.PlaybackException;
 import androidx.media3.common.Player;
 import androidx.media3.datasource.DefaultHttpDataSource;
+import androidx.media3.datasource.HttpDataSource;
 import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
 import androidx.media3.ui.PlayerView;
@@ -55,7 +56,7 @@ public class MainActivity extends Activity {
     private final List<JSONObject> channels = new ArrayList<>();
     private int playing = -1, previewed = -1, channelRequest;
     private Runnable pendingPreview;
-    private String fallbackUrl;
+    private final ArrayDeque<String> fallbacks = new ArrayDeque<>();
 
     // movies and series
     private ImageView heroArt;
@@ -76,13 +77,16 @@ public class MainActivity extends Activity {
         player.addListener(new Player.Listener() {
             @Override
             public void onPlayerError(PlaybackException error) {
-                if (fallbackUrl != null) {
-                    String next = fallbackUrl;
-                    fallbackUrl = null;
-                    start(next);
-                } else {
-                    toast("This video failed to play (" + error.getErrorCodeName() + ")");
+                if (!fallbacks.isEmpty()) {
+                    start(fallbacks.poll());
+                    return;
                 }
+                Throwable cause = error.getCause();
+                String why = error.getErrorCodeName();
+                if (cause instanceof HttpDataSource.InvalidResponseCodeException)
+                    why += " " + ((HttpDataSource.InvalidResponseCodeException) cause).responseCode;
+                toast("This video failed to play (" + why + ")");
+                if (tab.equals("live") && guide != null) guide.setText("Could not play this channel\n" + why);
             }
         });
 
@@ -333,7 +337,11 @@ public class MainActivity extends Activity {
         String id = c.optString("stream_id");
         channelName.setText(c.optString("name"));
         guide.setText("Loading guide...");
-        fallbackUrl = api.stream("live", id, "m3u8");
+        fallbacks.clear();
+        fallbacks.add(api.stream("live", id, "m3u8"));
+        // some providers leave out "/live" and the file ending
+        fallbacks.add(api.server + "/" + android.net.Uri.encode(api.user) + "/"
+                + android.net.Uri.encode(api.pass) + "/" + android.net.Uri.encode(id));
         start(api.stream("live", id, "ts"));
         fetch("get_short_epg", "&stream_id=" + android.net.Uri.encode(id) + "&limit=5", reply -> {
             if (previewed != index) return;
@@ -346,6 +354,7 @@ public class MainActivity extends Activity {
                 if (at > 0) out.append(time.format(new Date(at))).append("  ");
                 out.append(decode(e.optString("title"))).append('\n');
             }
+            if (player.getPlayerError() != null) return;
             guide.setText(out.length() == 0 ? "No guide for this channel" : out.toString());
         });
     }
@@ -433,7 +442,7 @@ public class MainActivity extends Activity {
             card.setOnClickListener(v -> {
                 if (films) {
                     returnFocus = v;
-                    fallbackUrl = null;
+                    fallbacks.clear();
                     start(api.stream("movie", item.optString("stream_id"),
                             item.optString("container_extension", "mp4")));
                     openFull();
@@ -514,7 +523,7 @@ public class MainActivity extends Activity {
                             + "  " + e.optString("title"));
                     b.setOnClickListener(v -> {
                         returnFocus = v;
-                        fallbackUrl = null;
+                        fallbacks.clear();
                         start(api.stream("series", e.optString("id"), e.optString("container_extension", "mp4")));
                         openFull();
                     });
@@ -535,7 +544,7 @@ public class MainActivity extends Activity {
 
     private void stop() {
         if (pendingPreview != null) main.removeCallbacks(pendingPreview);
-        fallbackUrl = null;
+        fallbacks.clear();
         playing = previewed = -1;
         player.stop();
         player.clearMediaItems();
