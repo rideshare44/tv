@@ -69,6 +69,13 @@ var TYPES = {
   series: { cats: 'get_series_categories', items: 'get_series' }
 };
 
+// Only categories whose name matches are shown. Add words here to show more.
+function wanted(name) {
+  name = String(name);
+  if (/hindi|punjabi|bollywood|sport|cricket/i.test(name)) return true;
+  return /\bindia(n)?\b/i.test(name) &&
+    !/tamil|telugu|malayalam|kannada|bengali|bangla|marathi|gujarati|urdu|english/i.test(name);
+}
 function api(action, extra) {
   var url = acct.server + '/player_api.php?username=' + encodeURIComponent(acct.user) +
     '&password=' + encodeURIComponent(acct.pass) + (action ? '&action=' + action : '') + (extra || '');
@@ -158,7 +165,8 @@ function openTab(type) {
   window.scrollTo(0, 0);
   api(TYPES[type].cats).then(function (cats) {
     if (mine !== tabNo) return;
-    $('status').textContent = cats.length ? '' : 'Nothing here';
+    cats = cats.filter(function (c) { return wanted(c.category_name); });
+    $('status').textContent = cats.length ? '' : 'No Hindi, Punjabi or sports categories here';
     cats.forEach(function (c, i) {
       var s = makeRow(c.category_name, type === 'live');
       var load = function () {
