@@ -33,7 +33,7 @@ import org.videolan.libvlc.Media;
 import org.videolan.libvlc.util.VLCVideoLayout;
 
 public class MainActivity extends Activity {
-    private static final int RED = 0xFFD6202A, DARK = 0xFF0D0D0F, CARD = 0xFF1F1F23, GREY = 0xFFB8B8C0;
+    private static final int RED = 0xFFD6202A, DARK = 0xFF0D0D0F, CARD = 0xD91E2033, GREY = 0xFFB8B8C0;
     private static final int PAGE = 30;
 
     private interface Done { void ok(String body) throws Exception; }
@@ -51,7 +51,8 @@ public class MainActivity extends Activity {
 
     /** Goes up whenever the screen changes, so late replies are ignored. */
     private int generation;
-    private String tab = "live";
+    private String tab = "home";
+    private boolean inEpisodes;
 
     private static final int VLC = 0, STANDARD = 1, OTHER = 2;
 
@@ -101,7 +102,9 @@ public class MainActivity extends Activity {
         });
 
         root = new FrameLayout(this);
-        root.setBackgroundColor(DARK);
+        GradientDrawable backdrop = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
+                new int[]{0xFF1B1F4A, DARK, 0xFF2A0F2E});
+        root.setBackground(backdrop);
         screen = column();
         full = new FrameLayout(this);
         full.setBackgroundColor(Color.BLACK);
@@ -194,9 +197,9 @@ public class MainActivity extends Activity {
         screen.removeAllViews();
         LinearLayout tabs = new LinearLayout(this);
         tabs.setPadding(dp(32), dp(14), dp(32), dp(8));
-        String[][] names = {{"live", "Live TV"}, {"vod", "Movies"}, {"series", "Series"}};
-        Button[] buttons = new Button[3];
-        for (int i = 0; i < 3; i++) {
+        String[][] names = {{"home", "\u2302 Home"}, {"live", "Live TV"}, {"vod", "Movies"}, {"series", "Series"}};
+        Button[] buttons = new Button[4];
+        for (int i = 0; i < 4; i++) {
             String id = names[i][0];
             buttons[i] = button(names[i][1], v -> {
                 for (Button b : buttons) b.setSelected(b == v);
@@ -227,15 +230,18 @@ public class MainActivity extends Activity {
         screen.addView(body, new LinearLayout.LayoutParams(-1, 0, 1));
         buttons[0].setSelected(true);
         buttons[0].requestFocus();
-        openTab("live");
+        openTab("home");
     }
 
     private void openTab(String id) {
         tab = id;
         generation++;
         stop();
+        inEpisodes = false;
+        status.setText("");
         body.removeAllViews();
-        if (id.equals("live")) buildLive();
+        if (id.equals("home")) buildHome();
+        else if (id.equals("live")) buildLive();
         else buildCinema();
     }
 
@@ -413,10 +419,74 @@ public class MainActivity extends Activity {
         }
     }
 
-    // ---------- movies and series: cinema layout ----------
+    // ---------- home: recently watched and newly added ----------
 
-    private void buildCinema() {
-        boolean films = tab.equals("vod");
+    private void buildHome() {
+        LinearLayout rows = addHero();
+        LinearLayout watched = addRow(rows, "Recently watched");
+        try {
+            JSONArray recent = new JSONArray(prefs.getString("recent", "[]"));
+            for (int i = 0; i < recent.length(); i++) {
+                JSONObject item = recent.getJSONObject(i);
+                addCard(watched, item, item.optBoolean("film"), () -> { });
+            }
+        } catch (org.json.JSONException ignored) {
+            // start with an empty history
+        }
+        if (watched.getChildCount() == 0) watched.addView(text("Nothing watched yet", 15, GREY));
+        latest(addRow(rows, "New movies"), true);
+        latest(addRow(rows, "New TV shows"), false);
+    }
+
+    /** The newest 30 titles across the chosen categories, gathered in the background. */
+    private void latest(LinearLayout cards, boolean films) {
+        TextView loading = text("Loading...", 15, GREY);
+        cards.addView(loading);
+        String field = films ? "added" : "last_modified";
+        int mine = generation;
+        Xtream a = api;
+        io.execute(() -> {
+            List<JSONObject> newest = new ArrayList<>();
+            try {
+                JSONArray cats = new JSONArray(a.get(films ? "get_vod_categories" : "get_series_categories", ""));
+                for (int i = 0; i < cats.length() && mine == generation; i++) {
+                    JSONObject c = cats.getJSONObject(i);
+                    if (!Filter.wanted(c.optString("category_name"), false)) continue;
+                    JSONArray all = new JSONArray(a.get(films ? "get_vod_streams" : "get_series",
+                            "&category_id=" + android.net.Uri.encode(c.optString("category_id"))));
+                    for (int n = 0; n < all.length(); n++) newest.add(all.getJSONObject(n));
+                    newest.sort((x, y) -> Long.compare(y.optLong(field), x.optLong(field)));
+                    if (newest.size() > 30) newest.subList(30, newest.size()).clear();
+                }
+            } catch (Exception ignored) {
+                // show whatever was gathered
+            }
+            main.post(() -> {
+                if (mine != generation) return;
+                cards.removeView(loading);
+                for (JSONObject item : newest) addCard(cards, item, films, () -> { });
+                if (newest.isEmpty()) cards.addView(text("Nothing found", 15, GREY));
+            });
+        });
+    }
+
+    private void remember(JSONObject item, boolean films) {
+        try {
+            String key = films ? "stream_id" : "series_id";
+            JSONObject entry = new JSONObject(item.toString()).put("film", films);
+            JSONArray old = new JSONArray(prefs.getString("recent", "[]"));
+            JSONArray list = new JSONArray().put(entry);
+            for (int i = 0; i < old.length() && list.length() < 20; i++) {
+                JSONObject o = old.getJSONObject(i);
+                if (o.optBoolean("film") != films || !o.optString(key).equals(item.optString(key))) list.put(o);
+            }
+            prefs.edit().putString("recent", list.toString()).apply();
+        } catch (org.json.JSONException ignored) {
+            // history is optional
+        }
+    }
+
+    private LinearLayout addHero() {
         FrameLayout hero = new FrameLayout(this);
         heroArt = new ImageView(this);
         heroArt.setScaleType(ImageView.ScaleType.CENTER_CROP);
@@ -435,6 +505,15 @@ public class MainActivity extends Activity {
 
         LinearLayout rows = column();
         body.addView(scroll(rows), new LinearLayout.LayoutParams(-1, 0, 1));
+
+        return rows;
+    }
+
+    // ---------- movies and series: cinema layout ----------
+
+    private void buildCinema() {
+        boolean films = tab.equals("vod");
+        LinearLayout rows = addHero();
 
         categories(films ? "get_vod_categories" : "get_series_categories", false, list -> {
             List<Runnable> loaders = new ArrayList<>();
@@ -476,26 +555,7 @@ public class MainActivity extends Activity {
         int end = Math.min(all.length(), from + PAGE);
         for (int i = from; i < end; i++) {
             JSONObject item = all.optJSONObject(i);
-            if (item == null) continue;
-            String name = item.optString("name");
-            String art = item.optString(films ? "stream_icon" : "cover");
-            View card = poster(name, art);
-            card.setOnFocusChangeListener((v, focused) -> {
-                if (!focused) return;
-                showHero(name, art, item);
-                onRowFocus.run();
-            });
-            card.setOnClickListener(v -> {
-                if (films) {
-                    returnFocus = v;
-                    watch(api.stream("movie", item.optString("stream_id"),
-                            item.optString("container_extension", "mp4")), name);
-                } else {
-                    showEpisodes(item.optString("series_id"), name, art);
-                }
-            });
-            cards.addView(card, new LinearLayout.LayoutParams(dp(120), dp(176)));
-            ((LinearLayout.LayoutParams) card.getLayoutParams()).rightMargin = dp(10);
+            if (item != null) addCard(cards, item, films, onRowFocus);
         }
         if (end < all.length()) {
             Button more = button("More", null);
@@ -507,6 +567,30 @@ public class MainActivity extends Activity {
             });
             cards.addView(more, new LinearLayout.LayoutParams(dp(110), dp(176)));
         }
+    }
+
+    private void addCard(LinearLayout cards, JSONObject item, boolean films, Runnable onFocus) {
+        String name = item.optString("name");
+        String art = item.optString(films ? "stream_icon" : "cover");
+        View card = poster(name, art);
+        card.setOnFocusChangeListener((v, focused) -> {
+            if (!focused) return;
+            showHero(name, art, item);
+            onFocus.run();
+        });
+        card.setOnClickListener(v -> {
+            if (films) {
+                returnFocus = v;
+                remember(item, true);
+                watch(api.stream("movie", item.optString("stream_id"),
+                        item.optString("container_extension", "mp4")), name);
+            } else {
+                showEpisodes(item);
+            }
+        });
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(dp(120), dp(176));
+        p.rightMargin = dp(10);
+        cards.addView(card, p);
     }
 
     private View poster(String name, String art) {
@@ -539,7 +623,8 @@ public class MainActivity extends Activity {
         Images.load(heroArt, art);
     }
 
-    private void showEpisodes(String seriesId, String show, String art) {
+    private void showEpisodes(JSONObject series) {
+        String seriesId = series.optString("series_id"), show = series.optString("name");
         status.setText("Loading episodes...");
         fetch("get_series_info", "&series_id=" + android.net.Uri.encode(seriesId), reply -> {
             status.setText("");
@@ -549,6 +634,7 @@ public class MainActivity extends Activity {
                 return;
             }
             generation++;
+            inEpisodes = true;
             body.removeAllViews();
             LinearLayout list = column();
             list.setPadding(dp(32), dp(8), dp(32), dp(16));
@@ -556,8 +642,8 @@ public class MainActivity extends Activity {
             body.addView(title);
             title.setPadding(dp(32), 0, 0, 0);
             body.addView(scroll(list));
-            list.addView(listButton("Back to series"));
-            list.getChildAt(0).setOnClickListener(v -> openTab("series"));
+            list.addView(listButton("Back"));
+            list.getChildAt(0).setOnClickListener(v -> openTab(tab));
             for (Iterator<String> keys = seasons.keys(); keys.hasNext(); ) {
                 String season = keys.next();
                 JSONArray episodes = seasons.getJSONArray(season);
@@ -567,6 +653,7 @@ public class MainActivity extends Activity {
                             + "  " + e.optString("title"));
                     b.setOnClickListener(v -> {
                         returnFocus = v;
+                        remember(series, false);
                         watch(api.stream("series", e.optString("id"), e.optString("container_extension", "mp4")),
                                 show);
                     });
@@ -736,6 +823,10 @@ public class MainActivity extends Activity {
             } else if (fullView.dispatchKeyEvent(e)) {
                 return true;
             }
+        }
+        if (inEpisodes && e.getKeyCode() == KeyEvent.KEYCODE_BACK) {
+            if (e.getAction() == KeyEvent.ACTION_UP) openTab(tab);
+            return true;
         }
         return super.dispatchKeyEvent(e);
     }
