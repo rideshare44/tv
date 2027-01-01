@@ -1,0 +1,35 @@
+name: Google TV APK
+on:
+  push:
+    branches: [main]
+    paths: ['googletv/**', '.github/workflows/googletv.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '17' }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: '8.9' }
+      # keep one signing key so new versions install over old ones
+      - uses: actions/cache@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: debug-keystore-v1
+      - name: Build
+        run: |
+          set -o pipefail
+          gradle -p googletv assembleDebug 2>&1 | tee build.log || {
+            grep -E "error:|What went wrong|^> " -A3 build.log | head -40 | while IFS= read -r line; do echo "::error::$line"; done
+            exit 1
+          }
+      - name: Publish the APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp googletv/app/build/outputs/apk/debug/app-debug.apk MyTV.apk
+          gh release upload googletv MyTV.apk --clobber || gh release create googletv MyTV.apk --title "My TV for Google TV" --notes "Download MyTV.apk and install it on your Google TV."
